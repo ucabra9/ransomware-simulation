@@ -1,7 +1,7 @@
 """
-Shared model for both experiments: parameters, random draws, policy rules,
-closed-form checks and output helpers.  See README.md for where every number
-comes from and why.  Only numpy, pandas and matplotlib are used.
+Shared model: parameters, random draws, policy rules, exact formulas and output
+helpers.  See README.md for where every number comes from and why.
+Only numpy, pandas and matplotlib are used.
 """
 import os
 import numpy as np
@@ -12,22 +12,30 @@ import matplotlib.pyplot as plt
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ----------------------------------------------------------------- parameters
-# DATA = taken from a source (checked, see README); ASSUMPTION = chosen by us.
+# DATA = taken from a source (see README); ASSUMPTION = chosen by the team.
 N_ATTACKS = 681            # DATA: Cong et al. (2025), Table A2: 681 attacks
-P_PAY = 0.17               # DATA: Cong et al. Table A2: 116 of 681 paid (17%)
-P_PAY_RANGE = [0.11, 0.17, 0.33]  # DATA: 11%-33%, Home Office Options Assessment 2025
-MEDIAN_R = 35_000          # DATA: Meurs et al. (2023): median ransom PAID, EUR
-MEAN_R = 431_002           # DATA: Meurs et al. (2023): mean ransom PAID, EUR
+P_PAY = 0.17               # DATA: Cong et al. (2025), Table A2: 116 of 681 paid
+MEDIAN_R = 35_000          # DATA: Meurs et al. (2023): median ransom paid, EUR
+MEAN_R = 431_002           # DATA: Meurs et al. (2023): mean ransom paid, EUR
 MU = np.log(MEDIAN_R)                           # lognormal: median = exp(mu)
 SIGMA = np.sqrt(2 * np.log(MEAN_R / MEDIAN_R))  # mean = exp(mu + sigma^2 / 2)
-R_BASE = 0.05              # ASSUMPTION: recovery under the status quo
-R_TRACE = 0.25             # ASSUMPTION: recovery with tracing (team design)
-R_BEST = 0.85              # best case: Colonial Pipeline, 63.7 of 75 BTC (US DoJ 2021)
-B = 0.50                   # ASSUMPTION: share of intended payments blocked
+
+R_BASE = 0.05              # ASSUMPTION: Bitcoin recovery under the status quo
+R_TRACE = 0.25             # ASSUMPTION: Bitcoin recovery with enhanced tracing
+R_BEST = 0.85              # DATA: best case, Colonial Pipeline 63.7 of 75 BTC (US DoJ 2021)
+B = 0.50                   # ASSUMPTION: blocking probability
 B_RANGE = [0.25, 0.50, 0.75]
-D_GRID = np.round(np.arange(0, 1.0001, 0.05), 2)  # ASSUMPTION: d, no data exists
-N_RUNS = 100               # Hastings & Sethumadhavan (2025), per team plan
-SEED = 42                  # reproducibility
+D_GRID = np.round(np.arange(0, 1.0001, 0.05), 2)  # switching probability 0-100%
+
+# Experiment 2: switching chance by ransom rank, averaging 50% in every case
+SHARE = 0.50               # ASSUMPTION: average switching probability
+TILT = 0.80                # ASSUMPTION (illustrative): chance runs from 10% to 90%
+CASES = {"Larger payments less likely to switch": -TILT,
+         "All equally likely to switch": 0.0,
+         "Larger payments more likely to switch": +TILT}
+
+N_RUNS, SEED = 100, 42                # original runs (Hastings & Sethumadhavan 2025)
+N_RUNS_LARGE, SEED_LARGE = 20_000, 2026  # larger check of the exact thresholds
 
 POLICIES = ["Status quo", "Tracing only", "Blocking only", "Blocking + tracing"]
 COLOURS = ["#555555", "#0072B2", "#E69F00", "#009E73"]  # Okabe-Ito, colour-blind safe
@@ -36,9 +44,9 @@ STYLES = [":", "--", "-", "-."]
 
 # ------------------------------------------------------------------ the model
 def draw_runs(p_pay=P_PAY, n_runs=N_RUNS, seed=SEED):
-    """Draw each run's random inputs once.  Re-using the same draws for every
-    policy and every d (common random numbers) means differences between
-    policies come from the policy, not from luck."""
+    """Draw each run's random inputs once.  The same draws are reused for every
+    policy, blocking rate and switching level, so differences between policies
+    come from the policy, not from luck."""
     rng = np.random.default_rng(seed)
     runs = []
     for _ in range(n_runs):
@@ -51,20 +59,9 @@ def draw_runs(p_pay=P_PAY, n_runs=N_RUNS, seed=SEED):
     return runs
 
 
-def simulate_run(run, d, b=B, r_trace=R_TRACE, r_base=R_BASE):
-    """Gang revenue (EUR) under the four policies for one run of 681 attacks.
-    Returns (array of 4 revenues, total intended Bitcoin payments)."""
-    R = run["R"]
-    blocked = run["u_block"] < b                 # share b of payments is blocked
-    switched = blocked & (run["u_switch"] < d)   # share d of blocked victims switch
-    passed = R[~blocked].sum()                   # payments that still go through
-    intended = R.sum()
-    revenue = retained_proceeds(intended, passed, R[switched].sum(), r_trace, r_base)
-    return revenue, intended
-
-
 def retained_proceeds(intended, unblocked, switched, r_trace=R_TRACE, r_base=R_BASE):
-    """Proceeds under the four policies, in POLICIES order."""
+    """Money the gang keeps under the four policies, in POLICIES order.
+    Switched payments: gang keeps 100%, police 0%.  Abandoned: nobody gets anything."""
     return np.array([
         (1 - r_base) * intended,
         (1 - r_trace) * intended,
@@ -74,32 +71,71 @@ def retained_proceeds(intended, unblocked, switched, r_trace=R_TRACE, r_base=R_B
 
 
 def sweep(runs, d_values=D_GRID, b=B, r_trace=R_TRACE):
-    """Run every run at every d.  Returns arrays (runs x d x policy) of total
-    revenue (EUR) and revenue per 100 intended."""
-    rev = np.zeros((len(runs), len(d_values), 4))
-    per100 = np.zeros_like(rev)
+    """Experiment 1: every run at every switching probability d.
+    Returns retained proceeds per 100 intended, shape (runs, d, policy)."""
+    per100 = np.zeros((len(runs), len(d_values), len(POLICIES)))
     for i, run in enumerate(runs):
+        R = run["R"]
+        blocked = run["u_block"] < b
+        unblocked, intended = R[~blocked].sum(), R.sum()
         for j, d in enumerate(d_values):
-            rev[i, j], intended = simulate_run(run, d, b, r_trace)
-            per100[i, j] = 100 * rev[i, j] / intended
-    return rev, per100
+            switched = R[blocked & (run["u_switch"] < d)].sum()
+            per100[i, j] = 100 * retained_proceeds(intended, unblocked, switched, r_trace) / intended
+    return per100
 
 
+def switch_probability(Rb, tilt, share=SHARE):
+    """Experiment 2: switching probability for each blocked ransom, by its rank
+    (0 = smallest, 1 = largest).  Averages `share`, so only WHO switches changes."""
+    if len(Rb) <= 1:
+        return np.full(len(Rb), share)
+    rank = np.argsort(np.argsort(Rb)) / (len(Rb) - 1)
+    return share + tilt * (rank - 0.5)
+
+
+def summarize_profiles(runs, b=B, r_trace=R_TRACE):
+    """Experiment 2: for each switching profile, the mean share of blocked victims
+    who switch, the mean share of blocked value paid elsewhere, and the mean
+    retained proceeds per 100 intended under the four policies."""
+    switching = np.full((len(runs), len(CASES), 2), np.nan)
+    proceeds = np.full((len(runs), len(CASES), len(POLICIES)), np.nan)
+    for i, run in enumerate(runs):
+        R = run["R"]
+        if not R.size:
+            continue
+        blocked = run["u_block"] < b
+        Rb, draws = R[blocked], run["u_switch"][blocked]
+        intended, unblocked = R.sum(), R[~blocked].sum()
+        for j, tilt in enumerate(CASES.values()):
+            switched = draws < switch_probability(Rb, tilt)
+            switched_value = Rb[switched].sum()
+            if Rb.size:
+                switching[i, j] = switched.mean(), switched_value / Rb.sum()
+            proceeds[i, j] = 100 * retained_proceeds(intended, unblocked, switched_value, r_trace) / intended
+    # Runs with nothing blocked have no switching share, so they are skipped there.
+    return {case: (*shares, means) for case, shares, means in
+            zip(CASES, np.nanmean(switching, axis=0), np.nanmean(proceeds, axis=0))}
+
+
+# ------------------------------------------------------------- exact formulas
 def closed_form(d, b=B, r_trace=R_TRACE, r_base=R_BASE):
-    """Expected revenue per 100 intended (team formulas, e.g. 47.5 + 50d)."""
+    """Expected retained proceeds per 100 intended (e.g. 47.5 + 50d)."""
     return 100 * np.array([1 - r_base, 1 - r_trace,
                            (1 - b) * (1 - r_base) + b * d,
                            (1 - b) * (1 - r_trace) + b * d])
 
 
 def closed_form_break_even(b=B, r_trace=R_TRACE, r_base=R_BASE):
-    """d where Blocking = Tracing, and where Blocking + tracing = Tracing."""
-    a = ((1 - r_trace) - (1 - b) * (1 - r_base)) / b
+    """Exact switching thresholds against tracing only:
+    blocking only = 1 - r_base - (r_trace - r_base) / b;  blocking + tracing = 1 - r_trace.
+    NaN when the threshold falls outside 0-100%."""
+    a = 1 - r_base - (r_trace - r_base) / b
     return (a if 0 <= a <= 1 else np.nan), 1 - r_trace
 
 
 def break_even(per100, a, c, d_values=D_GRID):
-    """d where mean revenue of policy a equals policy c (linear interpolation)."""
+    """Simulated threshold: d where the mean proceeds of policy a equal those of
+    policy c, by linear interpolation between grid points.  NaN if they never cross."""
     diff = per100[:, :, a].mean(0) - per100[:, :, c].mean(0)
     for k in range(len(d_values) - 1):
         if diff[k] == 0:
@@ -142,8 +178,8 @@ def grid(df):
 
 
 def save_table(df, folder, name):
-    """Save a table as .csv and as a Markdown table (.md) for the report."""
-    df.to_csv(os.path.join(folder, name + ".csv"), index=False)
+    """Save a table as .csv and as a Markdown table (.md)."""
+    df.to_csv(os.path.join(folder, name + ".csv"), index=False, lineterminator="\n")
     lines = ["| " + " | ".join(df.columns) + " |", "|" + "---|" * len(df.columns)]
     lines += ["| " + " | ".join(str(v) for v in row) + " |" for row in df.values]
     with open(os.path.join(folder, name + ".md"), "w") as f:
@@ -151,7 +187,7 @@ def save_table(df, folder, name):
 
 
 def fmt_d(x):
-    return "never" if np.isnan(x) else f"{x:.1%}"
+    return "no crossover" if np.isnan(x) else f"{x:.1%}"
 
 
 def figure_style():

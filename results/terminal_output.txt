@@ -1,8 +1,32 @@
-681 incidents per batch, 17% intend to pay, 5% baseline recovery, and the original lognormal ransom distribution.
+TRACING VS BLOCKING RANSOMWARE PAYMENTS
 
 ==============================================================================
-EXPERIMENT 1  Reproduce 100 runs with seed 42
+STEP 1  Inputs and policy rules (Table 1)
 ==============================================================================
+681 incidents per run; 17% intend to pay (Cong et al. 2025, Table A2).
+Ransoms lognormal: median EUR 35,000, mean EUR 431,002 (Meurs et al. 2023); mu = 10.463, sigma = 2.241.
++-----------------------+----------------------+------------------------------+
+| Policy                | Blocking probability | Recovery on Bitcoin payments |
++=======================+======================+==============================+
+| Status quo            | 0%                   | 5%                           |
++-----------------------+----------------------+------------------------------+
+| Tracing alone         | 0%                   | 25%                          |
++-----------------------+----------------------+------------------------------+
+| Blocking alone        | 50%                  | 5%                           |
++-----------------------+----------------------+------------------------------+
+| Blocking plus tracing | 50%                  | 25%                          |
++-----------------------+----------------------+------------------------------+
+
+==============================================================================
+STEP 2  Experiment 1: exact thresholds (Figure 1)
+==============================================================================
+Per 100 intended: status quo 95, tracing 75, blocking 47.5 + 50d, blocking + tracing 37.5 + 50d.
+Blocking alone = tracing alone at d = 55%; blocking + tracing = tracing alone at d = 75%.
+
+==============================================================================
+STEP 3  Experiment 1: simulation test, 100 runs (seed 42) and 20,000 runs (seed 2026)
+==============================================================================
+Interpolated threshold = switching probability at which the policy ties with tracing only.
 +------+------+--------------------------+-----------------------+-----------------------------------+----------------------------------+---------------------------+
 | Runs | Seed | Blocking probability (%) | Enhanced recovery (%) | Policy compared with tracing only | Interpolated switching threshold | Exact switching threshold |
 +======+======+==========================+=======================+===================================+==================================+===========================+
@@ -22,10 +46,6 @@ EXPERIMENT 1  Reproduce 100 runs with seed 42
 +------+------+--------------------------+-----------------------+-----------------------------------+----------------------------------+---------------------------+
 | 100  | 42   | 50                       | 85                    | Blocking + tracing                | 15.2%                            | 15%                       |
 +------+------+--------------------------+-----------------------+-----------------------------------+----------------------------------+---------------------------+
-
-==============================================================================
-EXPERIMENT 1  Extend to 20,000 runs with seed 2026
-==============================================================================
 +-------+------+--------------------------+-----------------------+-----------------------------------+----------------------------------+---------------------------+
 | Runs  | Seed | Blocking probability (%) | Enhanced recovery (%) | Policy compared with tracing only | Interpolated switching threshold | Exact switching threshold |
 +=======+======+==========================+=======================+===================================+==================================+===========================+
@@ -45,11 +65,18 @@ EXPERIMENT 1  Extend to 20,000 runs with seed 2026
 +-------+------+--------------------------+-----------------------+-----------------------------------+----------------------------------+---------------------------+
 | 20000 | 2026 | 50                       | 85                    | Blocking + tracing                | 15.0%                            | 15%                       |
 +-------+------+--------------------------+-----------------------+-----------------------------------+----------------------------------+---------------------------+
+-> With 20,000 runs the simulation matches the exact thresholds. With 100 runs a few
+   very large ransoms move the estimates, and at 25% blocking the crossover is missed.
 
 ==============================================================================
-EXPERIMENT 2  Rank-based switching in the same 20,000 batches
+STEP 4  Experiment 2: does it matter which victims switch?
 ==============================================================================
-Blocking probability 50%, enhanced recovery 25%. Policy proceeds are per 100 units of intended ransom.
+Example: blocked victims owe £100 and £900. Tracing alone leaves the gang £750.
+  Only the £100 victim switches -> gang gets £100 -> blocking leaves less.
+  Only the £900 victim switches -> gang gets £900 -> tracing leaves less.
+-> 50% of victims switch in both cases, but the answer flips.
+
+Population: blocking 50%, recovery 25%, 20,000 matched runs (seed 2026). Switching probability 10%-90% by ransom rank, averaging 50%.
 +---------------------------------------+----------------------------+-------------------------------------+------------+--------------+---------------+--------------------+--------------------+
 | Scenario                              | Blocked victims who switch | Blocked ransom value paid elsewhere | Status quo | Tracing only | Blocking only | Blocking + tracing | Least for gang     |
 +=======================================+============================+=====================================+============+==============+===============+====================+====================+
@@ -59,5 +86,19 @@ Blocking probability 50%, enhanced recovery 25%. Policy proceeds are per 100 uni
 +---------------------------------------+----------------------------+-------------------------------------+------------+--------------+---------------+--------------------+--------------------+
 | Larger payments more likely to switch | 50.0%                      | 83.7%                               | 95.0       | 75.0         | 89.7          | 79.7               | Tracing only       |
 +---------------------------------------+----------------------------+-------------------------------------+------------+--------------+---------------+--------------------+--------------------+
+-> The share of victims switching is the same; the share of VALUE switching decides the answer.
 
-Saved tables to results/extension/
+==============================================================================
+Saved to results/
+==============================================================================
+  experiment1_crossovers.csv
+  experiment1_crossovers.md
+  experiment1_policy_sweep.csv
+  experiment2_switching_profiles.csv
+  experiment2_switching_profiles.md
+  fig1_exact_retained_proceeds.png
+  table1_policy_rules.csv
+  table1_policy_rules.md
+  table2_retained_proceeds.csv
+  table2_retained_proceeds.md
+  terminal_output.txt
