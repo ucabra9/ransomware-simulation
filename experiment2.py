@@ -14,7 +14,6 @@ import matplotlib.pyplot as plt
 from model import *
 
 OUT = os.path.join(HERE, "results", "experiment2")
-log = Log(OUT)
 SHARE = 0.5   # about 50% of blocked victims switch in every case
 TILT = 0.8    # ASSUMPTION: switch chance runs from 10% (smallest) to 90% (largest ransom)
 CASES = {"Larger payments less likely to switch": -TILT,
@@ -23,14 +22,47 @@ CASES = {"Larger payments less likely to switch": -TILT,
 
 
 def switch_probability(Rb, tilt, share=SHARE):
-    """Switch chance for each blocked victim: share + tilt * (rank - 0.5), where
-    rank goes from 0 (smallest ransom) to 1 (largest).  It averages `share` in
-    every case, so only WHO switches changes, not how many."""
-    rank = np.argsort(np.argsort(Rb)) / max(len(Rb) - 1, 1)
+    """Assign switching probabilities by ransom rank, averaging share."""
+    if len(Rb) <= 1:
+        return np.full(len(Rb), share)
+    rank = np.argsort(np.argsort(Rb)) / (len(Rb) - 1)
     return share + tilt * (rank - 0.5)
 
 
+def summarize_profiles(runs, b=B):
+    """Return mean batch switching shares and per-100 proceeds for each profile."""
+    switching = np.full((len(runs), len(CASES), 2), np.nan)
+    proceeds = np.full((len(runs), len(CASES), len(POLICIES)), np.nan)
+    for i, run in enumerate(runs):
+        ransoms = run["R"]
+        if not ransoms.size:
+            continue
+
+        blocked = run["u_block"] < b
+        blocked_ransoms = ransoms[blocked]
+        switch_draws = run["u_switch"][blocked]
+        intended = ransoms.sum()
+        unblocked = ransoms[~blocked].sum()
+        blocked_value = blocked_ransoms.sum()
+
+        for j, tilt in enumerate(CASES.values()):
+            switched = switch_draws < switch_probability(blocked_ransoms, tilt)
+            switched_value = blocked_ransoms[switched].sum()
+            if blocked_ransoms.size:
+                switching[i, j] = switched.mean(), switched_value / blocked_value
+            proceeds[i, j] = 100 * retained_proceeds(intended, unblocked, switched_value) / intended
+
+    # Batches with a zero denominator have no ratio for that metric.
+    return {
+        case: (*shares, policy_means)
+        for case, shares, policy_means in zip(
+            CASES, np.nanmean(switching, axis=0), np.nanmean(proceeds, axis=0)
+        )
+    }
+
+
 def main():
+    log = Log(OUT)
     log("EXPERIMENT 2: Does it matter WHO switches to another payment channel?")
 
     log.step("STEP 1  Verify with two blocked victims: £100 and £900")
@@ -46,16 +78,8 @@ def main():
         f"r_trace = {R_TRACE:.0%}, {N_RUNS} runs, seed {SEED}.")
     trace100 = 100 * (1 - R_TRACE)
     rows, results = [], {}
-    for case, tilt in CASES.items():
-        s = []
-        for run in draw_runs():
-            R = run["R"]
-            blocked = run["u_block"] < B
-            Rb = R[blocked]
-            switched = run["u_switch"][blocked] < switch_probability(Rb, tilt)
-            block_rev = (1 - R_BASE) * R[~blocked].sum() + Rb[switched].sum()
-            s.append([switched.mean(), Rb[switched].sum() / Rb.sum(), 100 * block_rev / R.sum()])
-        victims, money, blocking = np.array(s).mean(0)
+    for case, (victims, money, proceeds) in summarize_profiles(draw_runs()).items():
+        blocking = proceeds[2]
         results[case] = (money, blocking)
         better = "about equal" if abs(blocking - trace100) < 2 else ("Blocking" if blocking < trace100 else "Tracing")
         rows.append({"Case": case, "Blocked victims switching": f"{victims:.0%}",

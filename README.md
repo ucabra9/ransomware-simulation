@@ -11,11 +11,20 @@ python3 experiment2.py
 ```
 Each prints its steps and results and saves them in `results/` (figure, tables, `terminal_output.txt`). Needs numpy, pandas and matplotlib.
 
+**20,000-run extension**
+
+```bash
+python3 simulation_extension.py
+```
+
+This reproduces the seed-42 sweep and runs both experiments on 20,000 batches with seed 2026. It saves the results in `results/extension/`.
+
 | File | Content |
 |---|---|
 | `model.py` | Shared numbers and rules |
 | `experiment1.py` | Experiments 1 + 4 merged |
 | `experiment2.py` | Experiment 2 |
+| `simulation_extension.py` | Seeded 100-run reproduction and 20,000-run extension |
 
 ## Methodology
 We use a **Monte Carlo simulation**: we build a simple model of ransomware payments, run it many times with random draws, and average the results. This lets us test policies that have no real-world data yet, such as the UK payment ban.
@@ -99,6 +108,18 @@ The £100 / £900 check gives the same lesson: what matters is the share of **mo
 - **Larger payments more likely to switch:** 82% of the money gets through, so tracing leaves the gang less (£89 vs £75).
 
 Large, insured firms pay bigger ransoms, so if they are the ones who find another way to pay, tracing works better.
+
+## 20,000-run extension
+
+The extension uses the original 681 incidents per batch, 17% probability of intending to pay, lognormal ransom distribution, and 5% baseline recovery. Within each seed, all policies, blocking rates, and switching profiles use the same underlying draws. The saved results were run with NumPy 2.5.3, pandas 3.0.6, and Matplotlib 3.11.2.
+
+**Experiment 1** compares all four policies at each switching probability from 0% to 100% in five-percentage-point steps. The estimated crossovers come from linear interpolation between adjacent grid points. For blocking probability `b`, baseline recovery `r_base`, and enhanced recovery `r_trace`, the exact switching thresholds versus tracing alone are `1 - r_base - (r_trace - r_base) / b` for blocking alone and `1 - r_trace` for blocking plus tracing. A crossover is feasible when the resulting probability is between 0% and 100%. At 50% blocking and 25% enhanced recovery, the 20,000-run estimates are 55.1% and 75.0%, respectively. At 85% enhanced recovery, the exact combined-policy threshold is 15%.
+
+**Experiment 2** uses 50% blocking and 25% enhanced recovery. Within each batch, the three profiles give blocked ransoms a switching probability that falls from 90% to 10%, stays at 50%, or rises from 10% to 90% by ransom rank. A sole blocked victim receives a 50% switching probability in all three profiles. The reported switching shares and the retained proceeds per 100 units intended are averages of the respective batch-level ratios. About 50% of blocked victims switch in every profile. Blocking plus tracing leaves the least proceeds when smaller ransoms are more likely to switch or switching is equally likely. Tracing alone leaves the least when larger ransoms are more likely to switch.
+
+- [Experiment 1 full policy sweep (CSV)](results/extension/experiment1_policy_sweep.csv)
+- [Experiment 1 estimated and exact crossovers](results/extension/experiment1_crossovers.md)
+- [Experiment 2 switching shares and proceeds under all four policies](results/extension/experiment2_switching_profiles.md)
 
 ## Limitations
 Each limitation below says what we assumed and how it affects the results.

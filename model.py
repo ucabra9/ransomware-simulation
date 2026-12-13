@@ -59,13 +59,18 @@ def simulate_run(run, d, b=B, r_trace=R_TRACE, r_base=R_BASE):
     switched = blocked & (run["u_switch"] < d)   # share d of blocked victims switch
     passed = R[~blocked].sum()                   # payments that still go through
     intended = R.sum()
-    revenue = np.array([
-        (1 - r_base) * intended,                    # status quo
-        (1 - r_trace) * intended,                   # tracing only
-        (1 - r_base) * passed + R[switched].sum(),  # blocking only
-        (1 - r_trace) * passed + R[switched].sum(), # blocking + tracing
-    ])  # switched: gang keeps 100%, police 0%.  Gave up: nobody gets anything.
+    revenue = retained_proceeds(intended, passed, R[switched].sum(), r_trace, r_base)
     return revenue, intended
+
+
+def retained_proceeds(intended, unblocked, switched, r_trace=R_TRACE, r_base=R_BASE):
+    """Proceeds under the four policies, in POLICIES order."""
+    return np.array([
+        (1 - r_base) * intended,
+        (1 - r_trace) * intended,
+        (1 - r_base) * unblocked + switched,
+        (1 - r_trace) * unblocked + switched,
+    ])
 
 
 def sweep(runs, d_values=D_GRID, b=B, r_trace=R_TRACE):
